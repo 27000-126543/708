@@ -109,6 +109,7 @@ export default function ChargingManagement() {
     fetchChargingData,
     createReservation,
     cancelReservation,
+    checkExpiredReservations,
     isLoading,
     users,
   } = useDataStore();
@@ -123,11 +124,20 @@ export default function ChargingManagement() {
   const [recordPage, setRecordPage] = useState(1);
   const [recordFilter, setRecordFilter] = useState('');
   const [reservationFilter, setReservationFilter] = useState('');
+  const [, setTick] = useState(0);
   const pageSize = 10;
 
   useEffect(() => {
     fetchChargingData();
   }, [fetchChargingData]);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      checkExpiredReservations();
+      setTick((t) => t + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [checkExpiredReservations]);
 
   const stats = useMemo(() => {
     const totalPorts = chargingPorts.length;

@@ -33,10 +33,19 @@ import {
   Thermometer,
   Snowflake,
   Car,
+  RefreshCw,
+  History,
+  Layers,
+  FileText,
+  DollarSign,
+  ArrowUpRight,
+  ArrowDownRight,
+  Play,
+  X,
 } from 'lucide-react';
 import StatCard from '@/components/StatCard';
-import { useDataStore } from '@/store/useDataStore';
-import type { CarbonEmission, CarbonQuota, CarbonApproval } from '../../shared/types';
+import { useDataStore, CARBONQUOTA_KEY } from '@/store/useDataStore';
+import type { CarbonEmission, CarbonQuota, CarbonApproval, CarbonAssetLogType, CarbonOffsetRecord, CarbonAssetLog } from '../../shared/types';
 
 const COLORS = ['#4ECDC4', '#FF9F1C', '#228B22', '#FF6B6B', '#6C5CE7'];
 
@@ -62,8 +71,35 @@ const approvalLevels = [
   { level: 3, role: 'management', roleName: '管理层' },
 ];
 
+const assetLogTypeMeta: Record<CarbonAssetLogType, { label: string; color: string; icon: React.ElementType }> = {
+  quota_allocated: { label: '配额分配', color: 'bg-primary-500/20 text-primary-400 border-primary-500/30', icon: Layers },
+  emission_accounted: { label: '排放核算', color: 'bg-orange-500/20 text-orange-400 border-orange-500/30', icon: Flame },
+  approval_submitted: { label: '发起审批', color: 'bg-warning-500/20 text-warning-400 border-warning-500/30', icon: AlertTriangle },
+  approval_level_passed: { label: '审批通过', color: 'bg-teal-500/20 text-teal-400 border-teal-500/30', icon: CheckCircle },
+  approval_approved: { label: '全部审批通过', color: 'bg-forest-500/20 text-forest-400 border-forest-500/30', icon: CheckCircle },
+  approval_rejected: { label: '审批驳回', color: 'bg-red-500/20 text-red-400 border-red-500/30', icon: ThumbsDown },
+  auto_offset: { label: '超时自动购碳', color: 'bg-purple-500/20 text-purple-400 border-purple-500/30', icon: Clock },
+  manual_offset: { label: '手动购碳抵消', color: 'bg-indigo-500/20 text-indigo-400 border-indigo-500/30', icon: DollarSign },
+  reduction_from_workorder: { label: '工单减排贡献', color: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30', icon: ArrowDownRight },
+};
+
 export default function CarbonManagement() {
-  const { carbonQuota, carbonEmissions, fetchCarbonData, approveCarbon } = useDataStore();
+  const {
+    carbonQuota,
+    carbonEmissions,
+    fetchCarbonData,
+    approveCarbon,
+    carbonApprovals,
+    checkCarbonApprovalsTimeout,
+    setCarbonApprovalOffset,
+    carbonOffsetRecords,
+    carbonAssetLogs,
+    ensureCarbonQuota,
+    checkAndInitCarbonApproval,
+    getFilteredCarbonLogs,
+    manualPurchaseCarbonCredits,
+    updateCarbonQuotaStatus,
+  } = useDataStore();
   const [currentPage, setCurrentPage] = useState(1);
   const [filterSource, setFilterSource] = useState<string>('all');
   const [filterVerified, setFilterVerified] = useState<string>('all');
@@ -71,35 +107,70 @@ export default function CarbonManagement() {
   const [approvalComment, setApprovalComment] = useState('');
   const [showApprovalModal, setShowApprovalModal] = useState(false);
   const [chartType, setChartType] = useState<'pie' | 'bar'>('pie');
+  const [, setTick] = useState(0);
+  const [logQuarter, setLogQuarter] = useState<string>('all');
+  const [logType, setLogType] = useState<CarbonAssetLogType | 'all'>('all');
+  const [showPurchaseModal, setShowPurchaseModal] = useState(false);
+  const [purchaseTons, setPurchaseTons] = useState<number>(10);
   const pageSize = 10;
 
   useEffect(() => {
     fetchCarbonData();
   }, [fetchCarbonData]);
 
-  const mockApprovals: CarbonApproval[] = useMemo(() => {
-    if (!carbonQuota || carbonQuota.status !== 'exceeded') return [];
-    const exceededAmount = carbonQuota.usedQuota - carbonQuota.totalQuota;
-    return [
-      {
-        id: 'approval-001',
-        quotaId: carbonQuota.id,
-        exceededAmount,
-        currentLevel: 1,
-        status: 'pending',
-        approvals: approvalLevels.map((level, idx) => ({
-          level: level.level,
-          role: level.role,
-          userId: idx === 0 ? 'manager-001' : undefined,
-          decision: undefined,
-          comment: undefined,
-          createdAt: new Date().toISOString(),
-          deadline: new Date(Date.now() + (idx + 1) * 48 * 60 * 60 * 1000).toISOString(),
-        })),
-        createdAt: new Date().toISOString(),
-      },
-    ];
-  }, [carbonQuota]);
+  useEffect(() => {
+    ensureCarbonQuota();
+    updateCarbonQuotaStatus();
+    if (carbonQuota && carbonQuota.status === 'exceeded') {
+      checkAndInitCarbonApproval();
+    }
+  }, [carbonQuota?.status, carbonQuota?.usedQuota, carbonQuota?.totalQuota, ensureCarbonQuota, updateCarbonQuotaStatus, checkAndInitCarbonApproval]);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      ensureCarbonQuota();
+      updateCarbonQuotaStatus();
+      if (carbonQuota && carbonQuota.status === 'exceeded') checkAndInitCarbonApproval();
+      checkCarbonApprovalsTimeout();
+      setTick((t) => t + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [carbonQuota, checkCarbonApprovalsTimeout, ensureCarbonQuota, updateCarbonQuotaStatus, checkAndInitCarbonApproval]);
+
+  const filteredLogsData = useMemo(() => {
+    return getFilteredCarbonLogs({
+      quarter: logQuarter === 'all' ? undefined : logQuarter,
+      type: logType === 'all' ? undefined : logType,
+    });
+  }, [getFilteredCarbonLogs, logQuarter, logType, carbonAssetLogs, carbonQuota]);
+
+  const activeApproval = useMemo(() => {
+    if (!carbonApprovals || carbonApprovals.length === 0) return null;
+    return [...carbonApprovals]
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .find((a) => a.status === 'pending' || a.status === 'auto_offset' || a.status === 'approved' || a.status === 'rejected');
+  }, [carbonApprovals]);
+
+  const totalOffsets = useMemo(() => {
+    return carbonOffsetRecords.reduce(
+      (acc, r) => ({
+        count: acc.count + 1,
+        credits: acc.credits + r.carbonCreditsPurchased,
+        cost: acc.cost + r.totalCost,
+      }),
+      { count: 0, credits: 0, cost: 0 }
+    );
+  }, [carbonOffsetRecords]);
+
+  const latestOffset = useMemo(() => {
+    if (carbonOffsetRecords.length === 0) return null;
+    return [...carbonOffsetRecords].sort((a, b) => new Date(b.offsetAt).getTime() - new Date(a.offsetAt).getTime())[0];
+  }, [carbonOffsetRecords]);
+
+  const availableQuarters = useMemo(() => {
+    const set = new Set(carbonAssetLogs.map((l) => l.periodLabel));
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [carbonAssetLogs]);
 
   const sourceData = useMemo(() => {
     const sourceMap = new Map<string, number>();
@@ -120,14 +191,15 @@ export default function CarbonManagement() {
       const current = monthMap.get(month) || 0;
       monthMap.set(month, current + emission.emissionAmount);
     });
-    return Array.from(monthMap.entries())
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([month, emission]) => ({
-        month,
-        emission: Math.round(emission * 100) / 100,
-        quota: 500,
-      }))
-      .slice(-6);
+    const workOrderReduction = useDataStore.getState().workOrders.reduce((sum, o) => sum + (o.carbonReducedT || 0), 0);
+    const entries = Array.from(monthMap.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+    const result = entries.map(([month, emission]) => ({
+      month,
+      emission: Math.round(emission * 100) / 100,
+      quota: 500,
+      reduction: month === entries[entries.length - 1][0] ? Math.round(workOrderReduction * 100) / 100 : 0,
+    }));
+    return result.slice(-6);
   }, [carbonEmissions]);
 
   const filteredEmissions = useMemo(() => {
@@ -167,6 +239,8 @@ export default function CarbonManagement() {
         return 'bg-warning-500/20 text-warning-400 border-warning-500/30';
       case 'exceeded':
         return 'bg-red-500/20 text-red-400 border-red-500/30';
+      case 'auto_offset':
+        return 'bg-purple-500/20 text-purple-400 border-purple-500/30';
       default:
         return 'bg-gray-500/20 text-gray-400 border-gray-500/30';
     }
@@ -180,6 +254,8 @@ export default function CarbonManagement() {
         return '预警';
       case 'exceeded':
         return '超限';
+      case 'auto_offset':
+        return '购碳抵消';
       default:
         return '未知';
     }
@@ -201,11 +277,29 @@ export default function CarbonManagement() {
 
   const getTimeRemaining = (deadline: string) => {
     const remaining = new Date(deadline).getTime() - Date.now();
-    const hours = Math.floor(remaining / (1000 * 60 * 60));
-    if (hours <= 0) return '已超时';
-    if (hours < 24) return `${hours}小时`;
-    const days = Math.floor(hours / 24);
-    return `${days}天${hours % 24}小时`;
+    if (remaining <= 0) return '已超时';
+    const totalSeconds = Math.floor(remaining / 1000);
+    const days = Math.floor(totalSeconds / (24 * 60 * 60));
+    const hours = Math.floor((totalSeconds % (24 * 60 * 60)) / (60 * 60));
+    const minutes = Math.floor((totalSeconds % (60 * 60)) / 60);
+    const seconds = totalSeconds % 60;
+    if (days > 0) return `${days}天${hours}小时`;
+    if (hours > 0) return `${hours}小时${minutes}分`;
+    if (minutes > 0) return `${minutes}分${seconds}秒`;
+    return `${seconds}秒`;
+  };
+
+  const getApprovalStatusInfo = (approval: CarbonApproval) => {
+    switch (approval.status) {
+      case 'approved':
+        return { label: '全部通过', color: 'bg-forest-500/30 text-forest-400' };
+      case 'rejected':
+        return { label: '已驳回', color: 'bg-red-500/30 text-red-400' };
+      case 'auto_offset':
+        return { label: '自动购碳抵消', color: 'bg-purple-500/30 text-purple-400' };
+      default:
+        return { label: '审批中', color: 'bg-primary-500/30 text-primary-400' };
+    }
   };
 
   if (!carbonQuota) {
@@ -269,10 +363,45 @@ export default function CarbonManagement() {
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 card-base p-6">
-          <h3 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
-            <AlertTriangle className="w-5 h-5 text-warning-400" />
-            配额使用进度
-          </h3>
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-lg font-semibold text-white flex items-center gap-2">
+              <AlertTriangle className="w-5 h-5 text-warning-400" />
+              配额使用进度
+            </h3>
+            <div className="flex items-center gap-2">
+              <button
+                className="btn-secondary text-xs"
+                onClick={() => {
+                  const state = useDataStore.getState();
+                  const newQuota = { ...state.carbonQuota!, usedQuota: Math.round(state.carbonQuota!.totalQuota * 1.05) };
+                  useDataStore.setState({ carbonQuota: newQuota });
+                  try { localStorage.setItem(CARBONQUOTA_KEY, JSON.stringify(newQuota)); } catch {}
+                  useDataStore.getState().updateCarbonQuotaStatus();
+                }}
+                title="模拟配额使用率调至105%触发超配额审批"
+              >
+                🧪 模拟超配额
+              </button>
+              <button
+                className="btn-secondary text-xs"
+                onClick={() => setShowPurchaseModal(true)}
+              >
+                手动购碳
+              </button>
+              <button
+                className="btn-secondary text-xs"
+                onClick={() => {
+                  localStorage.removeItem('park_carbon_approvals');
+                  localStorage.removeItem('park_carbon_offsets');
+                  localStorage.removeItem('park_carbon_logs');
+                  localStorage.removeItem('park_carbon_quota');
+                  fetchCarbonData();
+                }}
+              >
+                  🔄 重置碳数据
+                </button>
+            </div>
+          </div>
           <div className="grid grid-cols-3 gap-4 mb-4">
             <div className="text-center p-4 bg-dark-bg/50 rounded-lg">
               <p className="text-xs text-dark-muted mb-1">总配额</p>
@@ -281,12 +410,12 @@ export default function CarbonManagement() {
             </div>
             <div className="text-center p-4 bg-dark-bg/50 rounded-lg">
               <p className="text-xs text-dark-muted mb-1">已使用</p>
-              <p className="text-2xl font-bold text-warning-400">{carbonQuota.usedQuota}</p>
+              <p className="text-2xl font-bold text-warning-400">{carbonQuota.usedQuota.toFixed(1)}</p>
               <p className="text-xs text-dark-muted">tCO₂</p>
             </div>
             <div className="text-center p-4 bg-dark-bg/50 rounded-lg">
               <p className="text-xs text-dark-muted mb-1">剩余</p>
-              <p className="text-2xl font-bold text-forest-400">{carbonQuota.remainingQuota}</p>
+              <p className={`text-2xl font-bold ${carbonQuota.remainingQuota >= 0 ? 'text-forest-400' : 'text-red-400'}`}>{carbonQuota.remainingQuota.toFixed(1)}</p>
               <p className="text-xs text-dark-muted">tCO₂</p>
             </div>
           </div>
@@ -305,28 +434,48 @@ export default function CarbonManagement() {
               className={`h-full bg-gradient-to-r ${getProgressColor(
                 usageRate
               )} rounded-full transition-all duration-500`}
-              style={{ width: `${Math.min(usageRate, 100)}%` }}
+              style={{ width: `${Math.min(usageRate, 120)}%` }}
             ></div>
           </div>
           <div className="flex justify-between mt-2 text-xs text-dark-muted">
             <span>0%</span>
             <span className="text-warning-400">80% (预警线)</span>
             <span className="text-red-400">100% (超限线)</span>
+            <span>{Math.round(usageRate).toFixed(0)}%</span>
           </div>
 
-          {carbonQuota.status === 'exceeded' && mockApprovals.length > 0 && (
+          {carbonQuota.status === 'exceeded' && activeApproval && (
             <div className="mt-6 p-4 bg-red-500/10 border border-red-500/30 rounded-lg">
-              <div className="flex items-center gap-2 mb-4">
-                <AlertTriangle className="w-5 h-5 text-red-400" />
-                <span className="font-medium text-white">配额超限，已触发审批流程</span>
+              <div className="flex items-center justify-between mb-4">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="w-5 h-5 text-red-400" />
+                  <span className="font-medium text-white">配额超限，已触发审批流程</span>
+                  <span className={`ml-2 px-2 py-0.5 rounded-full text-xs ${getApprovalStatusInfo(activeApproval).color}`}>
+                    {getApprovalStatusInfo(activeApproval).label}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {activeApproval.status === 'pending' && (
+                    <button
+                      className="btn-secondary text-xs"
+                      onClick={() => {
+                        setCarbonApprovalOffset(activeApproval.id, -48 * 60 * 60 * 1000 + 5000);
+                      }}
+                      title="将当前审批截止时间往前调48小时，用于测试自动购碳抵消"
+                    >
+                      🧪 测试超时
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="relative">
                 <div className="flex items-start justify-between">
                   {approvalLevels.map((level, idx) => {
-                    const approval = mockApprovals[0].approvals.find((a) => a.level === level.level);
-                    const isCurrent = mockApprovals[0].currentLevel === level.level;
-                    const isCompleted = approval?.decision !== undefined;
+                    const approval = activeApproval.approvals.find((a) => a.level === level.level);
+                    const isCurrent = activeApproval.currentLevel === level.level && activeApproval.status === 'pending';
+                    const isCompleted = approval?.decision !== undefined && approval?.decision !== 'auto_offset';
                     const isRejected = approval?.decision === 'reject';
+                    const isAutoOffset = approval?.decision === 'auto_offset';
                     return (
                       <div key={level.level} className="flex-1 relative">
                         <div className="flex flex-col items-center">
@@ -334,6 +483,8 @@ export default function CarbonManagement() {
                             className={`w-10 h-10 rounded-full flex items-center justify-center mb-2 ${
                               isRejected
                                 ? 'bg-red-500/30 text-red-400'
+                                : isAutoOffset
+                                ? 'bg-purple-500/30 text-purple-400'
                                 : isCompleted
                                 ? 'bg-forest-500/30 text-forest-400'
                                 : isCurrent
@@ -343,6 +494,8 @@ export default function CarbonManagement() {
                           >
                             {isRejected ? (
                               <ThumbsDown className="w-5 h-5" />
+                            ) : isAutoOffset ? (
+                              <Zap className="w-5 h-5" />
                             ) : isCompleted ? (
                               <CheckCircle className="w-5 h-5" />
                             ) : (
@@ -351,7 +504,9 @@ export default function CarbonManagement() {
                           </div>
                           <p className="text-sm font-medium text-white">{level.roleName}</p>
                           <p className="text-xs text-dark-muted mt-1">
-                            {approval?.decision === 'approve'
+                            {isAutoOffset
+                              ? '自动抵消'
+                              : approval?.decision === 'approve'
                               ? '已批准'
                               : approval?.decision === 'reject'
                               ? '已驳回'
@@ -366,7 +521,7 @@ export default function CarbonManagement() {
                           )}
                         </div>
                         {idx < approvalLevels.length - 1 && (
-                          <div className="absolute top-5 left-1/2 w-full h-0.5 bg-dark-border"></div>
+                          <div className={`absolute top-5 left-1/2 w-full h-0.5 ${isCompleted ? 'bg-forest-500/50' : 'bg-dark-border'}`}></div>
                         )}
                       </div>
                     );
@@ -377,19 +532,281 @@ export default function CarbonManagement() {
                     <Clock className="w-3.5 h-3.5" />
                     <span>超过48小时未处理将自动购碳抵消</span>
                   </div>
-                  <button
-                    className="btn-primary text-sm"
-                    onClick={() => {
-                      setSelectedApproval(mockApprovals[0]);
-                      setShowApprovalModal(true);
-                    }}
-                  >
-                    处理审批
-                  </button>
+                  {activeApproval.status === 'pending' && (
+                    <button
+                      className="btn-primary text-sm"
+                      onClick={() => {
+                        setSelectedApproval(activeApproval);
+                        setShowApprovalModal(true);
+                      }}
+                    >
+                      处理审批
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
           )}
+
+          {carbonQuota.status === 'auto_offset' && (
+            <div className="mt-6 p-4 bg-purple-500/10 border border-purple-500/30 rounded-lg">
+              <div className="flex items-center gap-2 mb-3">
+                <CheckCircle className="w-5 h-5 text-purple-400" />
+                <span className="font-medium text-white">已完成购碳抵消</span>
+              </div>
+              {latestOffset && (
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                  <div className="bg-dark-bg/50 rounded-lg p-3">
+                    <p className="text-xs text-dark-muted mb-1">超出配额</p>
+                    <p className="text-lg font-bold text-purple-400">{latestOffset.exceededAmount.toFixed(2)} tCO₂</p>
+                  </div>
+                  <div className="bg-dark-bg/50 rounded-lg p-3">
+                    <p className="text-xs text-dark-muted mb-1">购入碳信用</p>
+                    <p className="text-lg font-bold text-primary-400">{latestOffset.carbonCreditsPurchased.toFixed(2)} tCO₂</p>
+                  </div>
+                  <div className="bg-dark-bg/50 rounded-lg p-3">
+                    <p className="text-xs text-dark-muted mb-1">抵消时间</p>
+                    <p className="text-sm font-medium text-white">{new Date(latestOffset.offsetAt).toLocaleString('zh-CN')}</p>
+                  </div>
+                  <div className="bg-dark-bg/50 rounded-lg p-3">
+                    <p className="text-xs text-dark-muted mb-1">来源</p>
+                    <p className="text-sm font-medium text-white">{latestOffset.sourceType === 'auto_timeout' ? '超时自动' : '手动购买'}</p>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="card-base p-6">
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-lg font-semibold text-white">购碳抵消记录</h3>
+            <DollarSign className="w-5 h-5 text-purple-400" />
+          </div>
+          {carbonOffsetRecords.length === 0 ? (
+            <div className="text-center py-8 text-dark-muted">
+              <DollarSign className="w-10 h-10 mx-auto mb-2 opacity-50" />
+              <p className="text-sm">暂无购碳抵消记录</p>
+            </div>
+          ) : (
+            <div className="space-y-3 max-h-[400px] overflow-auto">
+              {[...carbonOffsetRecords].sort((a, b) => new Date(b.offsetAt).getTime() - new Date(a.offsetAt).getTime()).map((record) => (
+                <div key={record.id} className="p-3 bg-dark-bg/50 rounded-lg border border-dark-border">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-400">
+                      {record.sourceType === 'auto_timeout' ? '超时自动' : '手动购买'}
+                    </span>
+                    <span className="text-xs text-dark-muted">{new Date(record.offsetAt).toLocaleString('zh-CN')}</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div>
+                      <span className="text-dark-muted">超出配额:</span>
+                      <span className="text-white ml-1">{record.exceededAmount.toFixed(1)} t</span>
+                    </div>
+                    <div>
+                      <span className="text-dark-muted">购入:</span>
+                      <span className="text-primary-400 ml-1">{record.carbonCreditsPurchased.toFixed(1)} t</span>
+                    </div>
+                    <div>
+                      <span className="text-dark-muted">花费:</span>
+                      <span className="text-warning-400 ml-1">¥{record.totalCost.toFixed(0)}</span>
+                    </div>
+                    <div>
+                      <span className="text-dark-muted">单价:</span>
+                      <span className="text-white ml-1">¥{record.unitPrice}/t</span>
+                    </div>
+                  </div>
+                  {record.projectName && (
+                    <p className="text-xs text-dark-muted mt-2">项目: {record.projectName}</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          {carbonOffsetRecords.length > 0 && (
+            <div className="mt-4 pt-4 border-t border-dark-border text-xs text-dark-muted grid grid-cols-3 gap-2 text-center">
+              <div>
+                <p>共{totalOffsets.count}笔</p>
+              </div>
+              <div>
+                <p className="text-primary-400">{totalOffsets.credits.toFixed(1)} t</p>
+              </div>
+              <div>
+                <p className="text-warning-400">¥{totalOffsets.cost.toFixed(0)}</p>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="card-base p-6">
+        <h3 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
+          <TrendingUp className="w-5 h-5 text-teal-400" />
+          月度碳排放趋势
+        </h3>
+        <div className="h-72">
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart data={monthlyTrendData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
+              <defs>
+                <linearGradient id="emissionGradient" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#4ECDC4" stopOpacity={0.4} />
+                  <stop offset="95%" stopColor="#4ECDC4" stopOpacity={0.01} />
+                </linearGradient>
+                <linearGradient id="reductionGradient" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#10B981" stopOpacity={0.4} />
+                  <stop offset="95%" stopColor="#10B981" stopOpacity={0.01} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid
+                strokeDasharray="3 3"
+                stroke="rgba(226, 232, 240, 0.05)"
+              />
+              <XAxis
+                dataKey="month"
+                stroke="rgba(226, 232, 240, 0.3)"
+                fontSize={12}
+              />
+              <YAxis
+                stroke="rgba(226, 232, 240, 0.3)"
+                fontSize={12}
+                tickFormatter={(v) => `${v}t`}
+              />
+              <Tooltip
+                contentStyle={{
+                  backgroundColor: '#2D3748',
+                  border: '1px solid rgba(78, 205, 196, 0.2)',
+                  borderRadius: '8px',
+                  color: '#fff',
+                }}
+                formatter={(value: number) => [`${value} tCO₂`, '']}
+              />
+              <Legend />
+              <Area
+                type="monotone"
+                dataKey="emission"
+                name="实际排放"
+                stroke="#4ECDC4"
+                strokeWidth={2}
+                fill="url(#emissionGradient)"
+              />
+              <Area
+                type="monotone"
+                dataKey="reduction"
+                name="工单减排贡献"
+                stroke="#10B981"
+                strokeWidth={2}
+                fill="url(#reductionGradient)"
+              />
+              <Area
+                type="monotone"
+                dataKey="quota"
+                name="配额基线"
+                stroke="#FF9F1C"
+                strokeWidth={2}
+                strokeDasharray="5 5"
+                fill="none"
+              />
+            </AreaChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="card-base p-6">
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-lg font-semibold text-white flex items-center gap-2">
+              <History className="w-5 h-5 text-primary-400" />
+              碳资产流水时间线
+            </h3>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 mb-4">
+            <select
+              className="input-base w-36 text-sm"
+              value={logQuarter}
+              onChange={(e) => setLogQuarter(e.target.value)}
+            >
+              <option value="all">全部季度</option>
+              {availableQuarters.map((q) => (
+                <option key={q} value={q}>
+                  {q}
+                </option>
+              ))}
+            </select>
+            <div className="flex flex-wrap gap-1">
+              <button
+                className={`px-2 py-1 text-xs rounded ${logType === 'all' ? 'bg-primary-500/20 text-primary-400' : 'bg-dark-bg text-dark-muted hover:text-white'}`}
+                onClick={() => setLogType('all')}
+              >
+                全部
+              </button>
+              {Object.entries(assetLogTypeMeta).map(([key, meta]) => (
+                <button
+                  key={key}
+                  className={`px-2 py-1 text-xs rounded ${logType === key ? 'bg-primary-500/20 text-primary-400' : 'bg-dark-bg text-dark-muted hover:text-white'}`}
+                  onClick={() => setLogType(key as CarbonAssetLogType)}
+                >
+                  {meta.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="mb-3 p-3 bg-dark-bg/50 rounded-lg border border-dark-border text-xs grid grid-cols-3 gap-2 text-center">
+            <div>
+              <p className="text-dark-muted">筛选记录数</p>
+              <p className="text-white font-medium mt-0.5">{filteredLogsData.logs.length} 条</p>
+            </div>
+            <div>
+              <p className="text-dark-muted">剩余配额(流水汇总)</p>
+              <p className={`font-medium mt-0.5 ${filteredLogsData.summaryRemaining >= 0 ? 'text-forest-400' : 'text-red-400'}`}>{filteredLogsData.summaryRemaining.toFixed(1)} t</p>
+            </div>
+            <div>
+              <p className="text-dark-muted">使用率(流水汇总)</p>
+              <p className={`font-medium mt-0.5 ${filteredLogsData.summaryUsageRate >= 100 ? 'text-red-400' : filteredLogsData.summaryUsageRate >= 80 ? 'text-warning-400' : 'text-primary-400'}`}>{filteredLogsData.summaryUsageRate.toFixed(1)}%</p>
+            </div>
+          </div>
+          <div className="max-h-[420px] overflow-auto space-y-3">
+            {filteredLogsData.logs.length === 0 ? (
+              <div className="text-center py-12 text-dark-muted">
+                <History className="w-10 h-10 mx-auto mb-2 opacity-50" />
+                <p className="text-sm">暂无流水记录</p>
+              </div>
+            ) : (
+              filteredLogsData.logs.map((log) => {
+                const meta = assetLogTypeMeta[log.type];
+                const Icon = meta.icon;
+                return (
+                  <div key={log.id} className="flex items-start gap-3">
+                    <div className={`flex-shrink-0 w-9 h-9 rounded-full flex items-center justify-center border ${meta.color}`}>
+                      <Icon className="w-4 h-4" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-medium text-white">{log.title}</span>
+                        <span className="text-xs text-dark-muted flex-shrink-0">{new Date(log.createdAt).toLocaleString('zh-CN')}</span>
+                      </div>
+                      {log.description && <p className="text-xs text-dark-muted mt-0.5">{log.description}</p>}
+                      <div className="flex flex-wrap items-center gap-2 mt-1">
+                        {log.quotaChange !== undefined && log.quotaChange !== 0 && (
+                          <span className={`text-xs ${log.quotaChange > 0 ? 'text-forest-400' : 'text-red-400'}`}>
+                            配额{log.quotaChange > 0 ? '+' : ''}{log.quotaChange.toFixed(1)}t
+                          </span>
+                        )}
+                        {log.emissionChange !== undefined && log.emissionChange !== 0 && (
+                          <span className={`text-xs ${log.emissionChange < 0 ? 'text-forest-400' : 'text-red-400'}`}>
+                            排放{log.emissionChange > 0 ? '+' : ''}{log.emissionChange.toFixed(1)}t
+                          </span>
+                        )}
+                        <span className="text-xs text-dark-muted">
+                          剩余配额 <span className={log.runningRemaining >= 0 ? 'text-primary-400' : 'text-red-400'}>{log.runningRemaining.toFixed(1)}t</span>
+                          <span className="ml-1">({log.runningUsageRate.toFixed(1)}%)</span>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
         </div>
 
         <div className="card-base p-6">
@@ -397,21 +814,13 @@ export default function CarbonManagement() {
             <h3 className="text-lg font-semibold text-white">碳排放来源</h3>
             <div className="flex gap-1">
               <button
-                className={`px-2 py-1 text-xs rounded ${
-                  chartType === 'pie'
-                    ? 'bg-primary-500/20 text-primary-400'
-                    : 'bg-dark-bg text-dark-muted hover:text-white'
-                }`}
+                className={`px-2 py-1 text-xs rounded ${chartType === 'pie' ? 'bg-primary-500/20 text-primary-400' : 'bg-dark-bg text-dark-muted hover:text-white'}`}
                 onClick={() => setChartType('pie')}
               >
                 饼图
               </button>
               <button
-                className={`px-2 py-1 text-xs rounded ${
-                  chartType === 'bar'
-                    ? 'bg-primary-500/20 text-primary-400'
-                    : 'bg-dark-bg text-dark-muted hover:text-white'
-                }`}
+                className={`px-2 py-1 text-xs rounded ${chartType === 'bar' ? 'bg-primary-500/20 text-primary-400' : 'bg-dark-bg text-dark-muted hover:text-white'}`}
                 onClick={() => setChartType('bar')}
               >
                 柱状图
@@ -500,66 +909,6 @@ export default function CarbonManagement() {
               );
             })}
           </div>
-        </div>
-      </div>
-
-      <div className="card-base p-6">
-        <h3 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
-          <TrendingUp className="w-5 h-5 text-teal-400" />
-          月度碳排放趋势
-        </h3>
-        <div className="h-72">
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={monthlyTrendData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
-              <defs>
-                <linearGradient id="emissionGradient" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#4ECDC4" stopOpacity={0.4} />
-                  <stop offset="95%" stopColor="#4ECDC4" stopOpacity={0.01} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid
-                strokeDasharray="3 3"
-                stroke="rgba(226, 232, 240, 0.05)"
-              />
-              <XAxis
-                dataKey="month"
-                stroke="rgba(226, 232, 240, 0.3)"
-                fontSize={12}
-              />
-              <YAxis
-                stroke="rgba(226, 232, 240, 0.3)"
-                fontSize={12}
-                tickFormatter={(v) => `${v}t`}
-              />
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: '#2D3748',
-                  border: '1px solid rgba(78, 205, 196, 0.2)',
-                  borderRadius: '8px',
-                  color: '#fff',
-                }}
-                formatter={(value: number) => [`${value} tCO₂`, '']}
-              />
-              <Legend />
-              <Area
-                type="monotone"
-                dataKey="emission"
-                name="实际排放"
-                stroke="#4ECDC4"
-                strokeWidth={2}
-                fill="url(#emissionGradient)"
-              />
-              <Area
-                type="monotone"
-                dataKey="quota"
-                name="配额基线"
-                stroke="#FF9F1C"
-                strokeWidth={2}
-                strokeDasharray="5 5"
-                fill="none"
-              />
-            </AreaChart>
-          </ResponsiveContainer>
         </div>
       </div>
 
@@ -777,6 +1126,74 @@ export default function CarbonManagement() {
                   setApprovalComment('');
                   setSelectedApproval(null);
                 }}
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showPurchaseModal && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+          <div className="card-base p-6 w-full max-w-md mx-4">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-xl font-semibold text-white flex items-center gap-2">
+                <DollarSign className="w-5 h-5 text-purple-400" />
+                手动购碳抵消
+              </h3>
+              <button
+                className="text-dark-muted hover:text-white"
+                onClick={() => setShowPurchaseModal(false)}
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="space-y-4">
+              <div className="p-3 bg-dark-bg/50 rounded-lg text-xs text-dark-muted">
+                参考项目：云南风电+竹林碳汇组合项目 · 参考单价：¥180/tCO₂
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-white mb-2">
+                  购入碳信用量 (tCO₂)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  className="input-base"
+                  value={purchaseTons}
+                  onChange={(e) => setPurchaseTons(Math.max(1, Number(e.target.value) || 0))}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3 text-sm">
+                <div className="p-3 bg-dark-bg/50 rounded-lg">
+                  <p className="text-dark-muted mb-1">预计花费</p>
+                  <p className="text-lg font-bold text-warning-400">¥{(purchaseTons * 180).toFixed(0)}</p>
+                </div>
+                <div className="p-3 bg-dark-bg/50 rounded-lg">
+                  <p className="text-dark-muted mb-1">抵消后配额状态</p>
+                  <p className={`text-lg font-bold ${carbonQuota && (carbonQuota.remainingQuota + purchaseTons) >= 0 ? 'text-forest-400' : 'text-red-400'}`}>
+                    {carbonQuota ? (carbonQuota.remainingQuota + purchaseTons).toFixed(1) : '--'} t
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div className="flex gap-3 mt-6">
+              <button
+                className="flex-1 btn-primary flex items-center justify-center gap-2"
+                onClick={() => {
+                  if (purchaseTons <= 0) return;
+                  manualPurchaseCarbonCredits(purchaseTons, 180);
+                  setShowPurchaseModal(false);
+                }}
+              >
+                <DollarSign className="w-4 h-4" />
+                确认购买
+              </button>
+              <button
+                className="btn-secondary"
+                onClick={() => setShowPurchaseModal(false)}
               >
                 取消
               </button>

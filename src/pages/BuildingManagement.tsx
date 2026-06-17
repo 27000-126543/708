@@ -32,6 +32,7 @@ import {
   Loader2,
   FileText,
   Filter,
+  Leaf,
 } from 'lucide-react';
 import { useDataStore } from '@/store/useDataStore';
 import {
@@ -141,15 +142,14 @@ export default function BuildingManagement() {
     workOrders,
     users,
     fetchBuildingEnergyData,
-    fetchDashboardData,
     createWorkOrder,
     updateAlertStatus,
     isLoading,
+    updateWorkOrder,
+    registerWorkOrderReduction,
   } = useDataStore();
 
   const [energyData, setEnergyData] = useState<BuildingEnergyData[]>([]);
-  const [alerts, setAlerts] = useState<EnergyAlert[]>([]);
-  const [orders, setOrders] = useState<WorkOrder[]>([]);
   const [showWorkOrderModal, setShowWorkOrderModal] = useState(false);
   const [newWorkOrder, setNewWorkOrder] = useState({
     title: '',
@@ -158,6 +158,9 @@ export default function BuildingManagement() {
     assignee: '',
     priority: 'medium' as WorkOrder['priority'],
   });
+  const [selectedOrder, setSelectedOrder] = useState<WorkOrder | null>(null);
+  const [showReductionModal, setShowReductionModal] = useState(false);
+  const [reductionForm, setReductionForm] = useState({ energySavedMWh: 0, carbonReducedT: 0 });
   const [alertFilter, setAlertFilter] = useState<EnergyAlert['severity'] | 'all'>(
     'all'
   );
@@ -169,13 +172,19 @@ export default function BuildingManagement() {
   const pageSize = 5;
 
   useEffect(() => {
-    const data = generateBuildingEnergyData(mockBuildings);
-    const recentAlerts = generateRecentAlerts(mockBuildings);
-    const workOrdersData = generateWorkOrders(recentAlerts);
-    setEnergyData(data);
-    setAlerts(recentAlerts);
-    setOrders(workOrdersData);
-  }, []);
+    fetchBuildingEnergyData();
+  }, [fetchBuildingEnergyData]);
+
+  useEffect(() => {
+    if (buildingEnergyData.length > 0) {
+      setEnergyData(buildingEnergyData);
+    } else {
+      setEnergyData(generateBuildingEnergyData(mockBuildings));
+    }
+  }, [buildingEnergyData]);
+
+  const alerts = energyAlerts.length > 0 ? energyAlerts : generateRecentAlerts(mockBuildings);
+  const orders = workOrders;
 
   const stats = useMemo(() => {
     const totalEnergy = energyData.reduce((sum, b) => sum + b.total, 0);
@@ -264,6 +273,7 @@ export default function BuildingManagement() {
         assignee: '',
         priority: 'medium',
       });
+      setOrderPage(1);
     }
   };
 
@@ -272,9 +282,6 @@ export default function BuildingManagement() {
     status: EnergyAlert['status']
   ) => {
     await updateAlertStatus(alertId, status);
-    setAlerts((prev) =>
-      prev.map((a) => (a.id === alertId ? { ...a, status } : a))
-    );
   };
 
   return (
@@ -762,6 +769,18 @@ export default function BuildingManagement() {
                 <p className="text-xs text-dark-muted mb-3 line-clamp-2">
                   {order.description}
                 </p>
+                {(order.energySavedMWh || order.carbonReducedT) && (
+                  <div className="mb-3 p-2 bg-forest-500/10 border border-forest-500/20 rounded-lg grid grid-cols-2 gap-2 text-xs">
+                    <div>
+                      <span className="text-dark-muted">预计节能量:</span>
+                      <span className="text-forest-400 ml-1">{(order.energySavedMWh || 0).toFixed(2)} MWh</span>
+                    </div>
+                    <div>
+                      <span className="text-dark-muted">预计减排:</span>
+                      <span className="text-forest-400 ml-1">{(order.carbonReducedT || 0).toFixed(2)} tCO₂</span>
+                    </div>
+                  </div>
+                )}
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
                     <div className="flex items-center gap-1.5">
@@ -776,10 +795,49 @@ export default function BuildingManagement() {
                       {priorityLabels[order.priority]}
                     </span>
                   </div>
-                  <span className="text-xs text-dark-muted flex items-center gap-1">
-                    <Clock className="w-3 h-3" />
-                    {new Date(order.createdAt).toLocaleDateString('zh-CN')}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-dark-muted flex items-center gap-1">
+                      <Clock className="w-3 h-3" />
+                      {new Date(order.createdAt).toLocaleDateString('zh-CN')}
+                    </span>
+                    {order.status === 'pending' && (
+                      <button
+                        className="text-xs px-2 py-1 rounded bg-primary-500/20 text-primary-400 hover:bg-primary-500/30"
+                        onClick={async () => {
+                          await updateWorkOrder(order.id, { status: 'in_progress' });
+                        }}
+                      >
+                        开始处理
+                      </button>
+                    )}
+                    {order.status === 'in_progress' && (
+                      <button
+                        className="text-xs px-2 py-1 rounded bg-forest-500/20 text-forest-400 hover:bg-forest-500/30"
+                        onClick={() => {
+                          setSelectedOrder(order);
+                          setReductionForm({ energySavedMWh: 0, carbonReducedT: 0 });
+                          setShowReductionModal(true);
+                        }}
+                      >
+                        完成/登记减排
+                      </button>
+                    )}
+                    {order.status === 'completed' && !order.carbonReducedT && (
+                      <button
+                        className="text-xs px-2 py-1 rounded bg-forest-500/10 text-forest-400 hover:bg-forest-500/20"
+                        onClick={() => {
+                          setSelectedOrder(order);
+                          setReductionForm({
+                            energySavedMWh: order.energySavedMWh || 0,
+                            carbonReducedT: order.carbonReducedT || 0,
+                          });
+                          setShowReductionModal(true);
+                        }}
+                      >
+                        登记减排
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             ))}
@@ -952,6 +1010,93 @@ export default function BuildingManagement() {
                   <Loader2 className="w-4 h-4 animate-spin" />
                 )}
                 创建工单
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showReductionModal && selectedOrder && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+          <div className="card-base p-6 w-full max-w-md mx-4">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-lg font-semibold text-white flex items-center gap-2">
+                <Leaf className="w-5 h-5 text-forest-400" />
+                登记能效成果与减排量
+              </h3>
+              <button
+                className="text-dark-muted hover:text-white"
+                onClick={() => {
+                  setShowReductionModal(false);
+                  setSelectedOrder(null);
+                }}
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="space-y-4">
+              <div className="p-3 bg-dark-bg/50 rounded-lg">
+                <p className="text-xs text-dark-muted mb-0.5">工单标题</p>
+                <p className="text-sm text-white">{selectedOrder.title}</p>
+                <p className="text-xs text-dark-muted mt-1">{getBuildingName(selectedOrder.buildingId)} · 负责人 {getUserName(selectedOrder.assignee)}</p>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-white mb-2">
+                  预计节能量 (MWh)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step={0.01}
+                  className="input-base"
+                  placeholder="例如：12.5"
+                  value={reductionForm.energySavedMWh}
+                  onChange={(e) =>
+                    setReductionForm((prev) => ({ ...prev, energySavedMWh: Math.max(0, Number(e.target.value) || 0) }))
+                  }
+                />
+                <p className="text-xs text-dark-muted mt-1">通过本次能效提升节约的用电量</p>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-white mb-2">
+                  预计碳减排量 (tCO₂)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step={0.01}
+                  className="input-base"
+                  placeholder="例如：8.2"
+                  value={reductionForm.carbonReducedT}
+                  onChange={(e) =>
+                    setReductionForm((prev) => ({ ...prev, carbonReducedT: Math.max(0, Number(e.target.value) || 0) }))
+                  }
+                />
+                <p className="text-xs text-dark-muted mt-1">建议按 0.5810 tCO₂/MWh 电网排放因子估算：{reductionForm.energySavedMWh ? `≈ ${(reductionForm.energySavedMWh * 0.581).toFixed(2)} tCO₂` : '—'}</p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-3 mt-6">
+              <button
+                className="btn-secondary"
+                onClick={() => {
+                  setShowReductionModal(false);
+                  setSelectedOrder(null);
+                }}
+              >
+                取消
+              </button>
+              <button
+                className="btn-primary flex items-center gap-2"
+                disabled={reductionForm.carbonReducedT < 0}
+                onClick={async () => {
+                  if (!selectedOrder) return;
+                  await registerWorkOrderReduction(selectedOrder.id, reductionForm.energySavedMWh, reductionForm.carbonReducedT);
+                  setShowReductionModal(false);
+                  setSelectedOrder(null);
+                }}
+              >
+                <CheckCircle className="w-4 h-4" />
+                确认并完成工单
               </button>
             </div>
           </div>

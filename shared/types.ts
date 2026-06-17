@@ -151,6 +151,13 @@ export interface WorkOrder {
   recommendations: string[];
   createdAt: string;
   completedAt?: string;
+  creatorId?: string;
+  assigneeId?: string;
+  category?: string;
+  energySavedMWh?: number;
+  carbonReducedT?: number;
+  reductionRegisteredAt?: string;
+  carbonLogId?: string;
 }
 
 export interface CarbonEmission {
@@ -179,18 +186,68 @@ export interface CarbonApproval {
   quotaId: string;
   exceededAmount: number;
   currentLevel: number;
-  status: 'pending' | 'approved' | 'rejected' | 'auto_purchased';
+  status: 'pending' | 'approved' | 'rejected' | 'auto_offset';
   approvals: {
     level: number;
     role: string;
+    roleName?: string;
     userId?: string;
-    decision?: 'approve' | 'reject';
+    decision?: 'approve' | 'reject' | 'auto_offset';
     comment?: string;
     createdAt: string;
     deadline: string;
+    decisionAt?: string;
   }[];
   createdAt: string;
   autoPurchaseAt?: string;
+}
+
+export interface CarbonOffsetRecord {
+  id: string;
+  approvalId: string;
+  quotaId: string;
+  exceededAmount: number;
+  offsetAmount: number;
+  carbonCreditsPurchased: number;
+  unitPrice: number;
+  totalCost: number;
+  offsetAt: string;
+  sourceType: 'auto_timeout' | 'manual_purchase';
+  projectName?: string;
+  transactionId?: string;
+  remark?: string;
+  remainingQuotaAfter: number;
+  usageRateAfter: number;
+}
+
+export type CarbonAssetLogType =
+  | 'quota_allocated'
+  | 'emission_accounted'
+  | 'approval_submitted'
+  | 'approval_level_passed'
+  | 'approval_approved'
+  | 'approval_rejected'
+  | 'auto_offset'
+  | 'manual_offset'
+  | 'reduction_from_workorder';
+
+export interface CarbonAssetLog {
+  id: string;
+  year: number;
+  quarter: number;
+  periodLabel: string;
+  type: CarbonAssetLogType;
+  title: string;
+  description: string;
+  quotaChange: number;
+  emissionChange: number;
+  runningRemaining: number;
+  runningUsageRate: number;
+  refType: 'quota' | 'emission' | 'approval' | 'offset' | 'workorder';
+  refId: string;
+  operatorId?: string;
+  operatorName?: string;
+  createdAt: string;
 }
 
 export interface RetrofitProject {

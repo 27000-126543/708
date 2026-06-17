@@ -2,6 +2,14 @@ import { create } from 'zustand';
 import type { User, LoginRequest } from '../../shared/types';
 import { mockUsers } from '../mock/data';
 
+export const TEST_PASSWORDS: Record<string, string> = {
+  admin: 'admin123',
+  energy_manager: 'energy123',
+  building_admin: 'building123',
+  charging_op: 'charging123',
+  employee1: 'employee123',
+};
+
 interface AuthState {
   user: User | null;
   token: string | null;
@@ -47,40 +55,54 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   login: async (credentials: LoginRequest) => {
     set({ isLoading: true, error: null });
-    try {
-      await new Promise((resolve) => setTimeout(resolve, 500));
+    await new Promise((resolve) => setTimeout(resolve, 500));
 
-      const user = mockUsers.find(
-        (u) => u.username === credentials.username && u.status === 'active'
-      );
+    const user = mockUsers.find(
+      (u) => u.username === credentials.username && u.status === 'active'
+    );
 
-      if (!user) {
-        set({ error: '用户名或密码错误', isLoading: false });
-        return false;
-      }
-
-      const token = generateToken(user.id, user.username, user.role);
-
-      localStorage.setItem('token', token);
-      localStorage.setItem('user', JSON.stringify(user));
-
-      set({ user, token, isAuthenticated: true, isLoading: false });
-      return true;
-    } catch (err) {
-      set({ error: '登录失败，请重试', isLoading: false });
+    if (!user) {
+      set({ error: '用户名或密码错误', isLoading: false });
       return false;
     }
+
+    const expectedPassword = TEST_PASSWORDS[credentials.username];
+    if (!expectedPassword || credentials.password !== expectedPassword) {
+      set({ error: '用户名或密码错误', isLoading: false });
+      return false;
+    }
+
+    const token = generateToken(user.id, user.username, user.role);
+
+    localStorage.setItem('token', token);
+    localStorage.setItem('user', JSON.stringify(user));
+    localStorage.setItem('currentUserId', user.id);
+
+    set({ user, token, isAuthenticated: true, isLoading: false });
+    setTimeout(() => {
+      try {
+        const evt = new CustomEvent('auth-change', { detail: { userId: user.id } });
+        window.dispatchEvent(evt);
+      } catch {}
+    }, 0);
+    return true;
   },
 
   logout: () => {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
+    localStorage.removeItem('currentUserId');
     set({ user: null, token: null, isAuthenticated: false, error: null });
+    try {
+      const evt = new CustomEvent('auth-change', { detail: { userId: null } });
+      window.dispatchEvent(evt);
+    } catch {}
   },
 
   checkAuth: () => {
     const token = localStorage.getItem('token');
     const userStr = localStorage.getItem('user');
+    const savedUserId = localStorage.getItem('currentUserId');
 
     if (token && userStr) {
       try {
@@ -90,9 +112,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         }
         const user = JSON.parse(userStr);
         set({ user, token, isAuthenticated: true });
+        setTimeout(() => {
+          try {
+            const evt = new CustomEvent('auth-change', { detail: { userId: savedUserId || user.id } });
+            window.dispatchEvent(evt);
+          } catch {}
+        }, 0);
       } catch {
         localStorage.removeItem('token');
         localStorage.removeItem('user');
+        localStorage.removeItem('currentUserId');
         set({ user: null, token: null, isAuthenticated: false });
       }
     }

@@ -14,26 +14,29 @@ export default function Login() {
 
   useEffect(() => {
     checkAuth();
+  }, [checkAuth]);
+
+  useEffect(() => {
     if (isAuthenticated) {
-      const from = (location.state as any)?.from?.pathname || '/';
+      const from = (location.state as any)?.from?.pathname || '/dashboard';
       navigate(from, { replace: true });
     }
-  }, [isAuthenticated, navigate, location.state, checkAuth]);
+  }, [isAuthenticated, navigate, location.state]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const success = await login({ username, password });
     if (success) {
-      navigate('/', { replace: true });
+      navigate('/dashboard', { replace: true });
     }
   };
 
   const testAccounts = [
-    { username: 'admin', name: '管理层', role: 'management' },
-    { username: 'energy_manager', name: '能效主管', role: 'energy_manager' },
-    { username: 'building_admin', name: '楼宇管理员', role: 'building_admin' },
-    { username: 'charging_op', name: '充电桩运营商', role: 'charging_operator' },
-    { username: 'employee1', name: '普通员工', role: 'employee' },
+    { username: 'admin', name: '管理层', role: 'management', password: 'admin123' },
+    { username: 'energy_manager', name: '能效主管', role: 'energy_manager', password: 'energy123' },
+    { username: 'building_admin', name: '楼宇管理员', role: 'building_admin', password: 'building123' },
+    { username: 'charging_op', name: '充电桩运营商', role: 'charging_operator', password: 'charging123' },
+    { username: 'employee1', name: '普通员工', role: 'employee', password: 'employee123' },
   ];
 
   return (
@@ -140,17 +143,21 @@ export default function Login() {
           </form>
 
           <div className="mt-6 pt-6 border-t border-dark-border/10">
-            <p className="text-xs text-dark-muted text-center mb-3">测试账号（任意密码即可登录）</p>
+            <p className="text-xs text-dark-muted text-center mb-3">测试账号（点击自动填充）</p>
             <div className="grid grid-cols-2 gap-2">
               {testAccounts.map((acc) => (
                 <button
                   key={acc.username}
                   type="button"
-                  onClick={() => setUsername(acc.username)}
+                  onClick={() => {
+                    setUsername(acc.username);
+                    setPassword(acc.password);
+                  }}
                   className="p-2 text-xs bg-dark-bg border border-dark-border/20 rounded-lg text-dark-muted hover:text-white hover:border-primary-400/50 transition-all text-left"
                 >
                   <span className="text-white font-medium">{acc.name}</span>
                   <span className="block text-[10px] mt-0.5">{acc.username}</span>
+                  <span className="block text-[10px] text-teal-400">密码: {acc.password}</span>
                 </button>
               ))}
             </div>
