@@ -1,0 +1,131 @@
+/** @type {import('tailwindcss').Config} */
+
+export default {
+  darkMode: "class",
+  content: ["./index.html", "./src/**/*.{js,ts,jsx,tsx}"],
+  theme: {
+    container: {
+      center: true,
+    },
+    extend: {
+      colors: {
+        primary: {
+          50: "#E6F0F2",
+          100: "#B3D1D9",
+          200: "#80B3C0",
+          300: "#4D94A7",
+          400: "#267D94",
+          500: "#0F4C5C",
+          600: "#0D4352",
+          700: "#0B3947",
+          800: "#09303D",
+          900: "#051E28",
+        },
+        forest: {
+          50: "#E6F4E6",
+          100: "#B3E0B3",
+          200: "#80CC80",
+          300: "#4DB84D",
+          400: "#26A826",
+          500: "#228B22",
+          600: "#1E7A1E",
+          700: "#1A691A",
+          800: "#165816",
+          900: "#0E3C0E",
+        },
+        teal: {
+          50: "#E8FAF8",
+          100: "#C5F2EE",
+          200: "#A1EAE3",
+          300: "#7EE1D8",
+          400: "#5CD7CD",
+          500: "#4ECDC4",
+          600: "#3DB8AF",
+          700: "#2D9A92",
+          800: "#1E7D76",
+          900: "#0E5F5A",
+        },
+        warning: {
+          50: "#FFF4E6",
+          100: "#FFDDB3",
+          200: "#FFC780",
+          300: "#FFB04D",
+          400: "#FF9F26",
+          500: "#FF9F1C",
+          600: "#E68919",
+          700: "#CC7316",
+          800: "#B35D13",
+          900: "#803D0D",
+        },
+        energy: {
+          50: "#FFFBE6",
+          100: "#FFF5B3",
+          200: "#FFEF80",
+          300: "#FFE94D",
+          400: "#FFE626",
+          500: "#FFE66D",
+          600: "#E6CF62",
+          700: "#CCB857",
+          800: "#B3A14C",
+          900: "#807336",
+        },
+        dark: {
+          bg: "#1A1A2E",
+          card: "#2D3748",
+          border: "#E2E8F0",
+          text: "#FFFFFF",
+          muted: "#A0AEC0",
+        },
+      },
+      fontFamily: {
+        display: ["Space Grotesk", "sans-serif"],
+        sans: ["Inter", "sans-serif"],
+      },
+      animation: {
+        "fade-in": "fadeIn 0.5s ease-in-out",
+        "slide-up": "slideUp 0.3s ease-out",
+        "slide-down": "slideDown 0.3s ease-out",
+        "pulse-slow": "pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite",
+        "bounce-slow": "bounce 2s infinite",
+        "spin-slow": "spin 3s linear infinite",
+        "number-roll": "numberRoll 0.5s ease-out",
+      },
+      keyframes: {
+        fadeIn: {
+          "0%": { opacity: "0" },
+          "100%": { opacity: "1" },
+        },
+        slideUp: {
+          "0%": { transform: "translateY(10px)", opacity: "0" },
+          "100%": { transform: "translateY(0)", opacity: "1" },
+        },
+        slideDown: {
+          "0%": { transform: "translateY(-10px)", opacity: "0" },
+          "100%": { transform: "translateY(0)", opacity: "1" },
+        },
+        numberRoll: {
+          "0%": { transform: "translateY(10px)", opacity: "0" },
+          "100%": { transform: "translateY(0)", opacity: "1" },
+        },
+      },
+      spacing: {
+        "128": "32rem",
+        "144": "36rem",
+        "160": "40rem",
+        "192": "48rem",
+      },
+      backgroundImage: {
+        "gradient-radial": "radial-gradient(var(--tw-gradient-stops))",
+        "hero-pattern":
+          "linear-gradient(135deg, rgba(15, 76, 92, 0.95) 0%, rgba(26, 26, 46, 0.98) 100%)",
+      },
+      boxShadow: {
+        "glow-teal": "0 0 20px rgba(78, 205, 196, 0.3)",
+        "glow-green": "0 0 20px rgba(34, 139, 34, 0.3)",
+        "glow-orange": "0 0 20px rgba(255, 159, 28, 0.3)",
+        "card-hover": "0 10px 40px -10px rgba(0, 0, 0, 0.2)",
+      },
+    },
+  },
+  plugins: [],
+};
