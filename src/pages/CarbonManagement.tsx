@@ -103,6 +103,7 @@ export default function CarbonManagement() {
   const [currentPage, setCurrentPage] = useState(1);
   const [filterSource, setFilterSource] = useState<string>('all');
   const [filterVerified, setFilterVerified] = useState<string>('all');
+  const [filterOffset, setFilterOffset] = useState<string>('all');
   const [selectedApproval, setSelectedApproval] = useState<CarbonApproval | null>(null);
   const [approvalComment, setApprovalComment] = useState('');
   const [showApprovalModal, setShowApprovalModal] = useState(false);
@@ -209,9 +210,13 @@ export default function CarbonManagement() {
         const verified = filterVerified === 'verified';
         if (e.verified !== verified) return false;
       }
+      if (filterOffset !== 'all') {
+        if (filterOffset === 'offset_completed' && e.offsetStatus !== 'offset_completed') return false;
+        if (filterOffset === 'no_offset' && e.offsetStatus && e.offsetStatus !== 'none') return false;
+      }
       return true;
     });
-  }, [carbonEmissions, filterSource, filterVerified]);
+  }, [carbonEmissions, filterSource, filterVerified, filterOffset]);
 
   const paginatedEmissions = useMemo(() => {
     const start = (currentPage - 1) * pageSize;
@@ -261,7 +266,8 @@ export default function CarbonManagement() {
     }
   };
 
-  const getProgressColor = (usageRate: number) => {
+  const getProgressColor = (usageRate: number, status?: CarbonQuota['status']) => {
+    if (status === 'auto_offset') return 'from-purple-500 to-purple-600';
     if (usageRate >= 100) return 'from-red-500 to-red-600';
     if (usageRate >= 80) return 'from-warning-500 to-warning-600';
     return 'from-forest-500 to-forest-600';
@@ -432,7 +438,8 @@ export default function CarbonManagement() {
           <div className="w-full h-4 bg-dark-bg rounded-full overflow-hidden">
             <div
               className={`h-full bg-gradient-to-r ${getProgressColor(
-                usageRate
+                usageRate,
+                carbonQuota.status
               )} rounded-full transition-all duration-500`}
               style={{ width: `${Math.min(usageRate, 120)}%` }}
             ></div>
@@ -750,19 +757,34 @@ export default function CarbonManagement() {
               ))}
             </div>
           </div>
-          <div className="mb-3 p-3 bg-dark-bg/50 rounded-lg border border-dark-border text-xs grid grid-cols-3 gap-2 text-center">
-            <div>
-              <p className="text-dark-muted">筛选记录数</p>
-              <p className="text-white font-medium mt-0.5">{filteredLogsData.logs.length} 条</p>
+          <div className="mb-3 p-3 bg-dark-bg/50 rounded-lg border border-dark-border text-xs">
+            <div className="grid grid-cols-5 gap-2 text-center">
+              <div>
+                <p className="text-dark-muted">筛选记录数</p>
+                <p className="text-white font-medium mt-0.5">{filteredLogsData.logs.length} 条</p>
+              </div>
+              <div>
+                <p className="text-dark-muted">筛选·剩余配额</p>
+                <p className={`font-medium mt-0.5 ${filteredLogsData.summaryRemaining >= 0 ? 'text-forest-400' : 'text-red-400'}`}>{filteredLogsData.summaryRemaining.toFixed(1)} t</p>
+              </div>
+              <div>
+                <p className="text-dark-muted">筛选·使用率</p>
+                <p className={`font-medium mt-0.5 ${filteredLogsData.summaryUsageRate >= 100 ? 'text-red-400' : filteredLogsData.summaryUsageRate >= 80 ? 'text-warning-400' : 'text-primary-400'}`}>{filteredLogsData.summaryUsageRate.toFixed(1)}%</p>
+              </div>
+              <div className="border-l border-dark-border pl-2">
+                <p className="text-dark-muted">全局·剩余配额</p>
+                <p className={`font-medium mt-0.5 ${(carbonQuota?.remainingQuota ?? 0) >= 0 ? 'text-forest-400' : 'text-red-400'}`}>{(carbonQuota?.remainingQuota ?? 0).toFixed(1)} t</p>
+              </div>
+              <div>
+                <p className="text-dark-muted">全局·使用率</p>
+                <p className={`font-medium mt-0.5 ${usageRate >= 100 ? 'text-red-400' : usageRate >= 80 ? 'text-warning-400' : 'text-primary-400'}`}>{usageRate.toFixed(1)}%</p>
+              </div>
             </div>
-            <div>
-              <p className="text-dark-muted">剩余配额(流水汇总)</p>
-              <p className={`font-medium mt-0.5 ${filteredLogsData.summaryRemaining >= 0 ? 'text-forest-400' : 'text-red-400'}`}>{filteredLogsData.summaryRemaining.toFixed(1)} t</p>
-            </div>
-            <div>
-              <p className="text-dark-muted">使用率(流水汇总)</p>
-              <p className={`font-medium mt-0.5 ${filteredLogsData.summaryUsageRate >= 100 ? 'text-red-400' : filteredLogsData.summaryUsageRate >= 80 ? 'text-warning-400' : 'text-primary-400'}`}>{filteredLogsData.summaryUsageRate.toFixed(1)}%</p>
-            </div>
+            {(logQuarter !== 'all' || logType !== 'all') && (
+              <p className="text-center text-dark-muted mt-2 text-[10px]">
+                筛选小计仅反映当前筛选条件的流水汇总，右侧全局数据为当前配额总账（与顶部卡片一致）
+              </p>
+            )}
           </div>
           <div className="max-h-[420px] overflow-auto space-y-3">
             {filteredLogsData.logs.length === 0 ? (
@@ -946,9 +968,18 @@ export default function CarbonManagement() {
                 value={filterVerified}
                 onChange={(e) => setFilterVerified(e.target.value)}
               >
-                <option value="all">全部状态</option>
+                <option value="all">全部核实</option>
                 <option value="verified">已核实</option>
                 <option value="unverified">未核实</option>
+              </select>
+              <select
+                className="input-base w-32 text-sm"
+                value={filterOffset}
+                onChange={(e) => setFilterOffset(e.target.value)}
+              >
+                <option value="all">全部抵消</option>
+                <option value="offset_completed">已抵消</option>
+                <option value="no_offset">未抵消</option>
               </select>
             </div>
           </div>
@@ -974,7 +1005,10 @@ export default function CarbonManagement() {
                   排放量 (tCO₂)
                 </th>
                 <th className="text-center py-3 px-4 text-xs font-medium text-dark-muted uppercase">
-                  状态
+                  核实状态
+                </th>
+                <th className="text-center py-3 px-4 text-xs font-medium text-dark-muted uppercase">
+                  抵消状态
                 </th>
               </tr>
             </thead>
@@ -1014,6 +1048,23 @@ export default function CarbonManagement() {
                         <span className="badge-warning">
                           <Clock className="w-3 h-3 mr-1" />
                           待核实
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 text-center">
+                      {emission.offsetStatus === 'offset_completed' ? (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-purple-500/20 text-purple-400 border border-purple-500/30">
+                          <DollarSign className="w-3 h-3 mr-1" />
+                          已抵消
+                        </span>
+                      ) : emission.offsetStatus === 'offset_pending' ? (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-warning-500/20 text-warning-400 border border-warning-500/30">
+                          <Clock className="w-3 h-3 mr-1" />
+                          抵消中
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-dark-bg/50 text-dark-muted border border-dark-border">
+                          —
                         </span>
                       )}
                     </td>

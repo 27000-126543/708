@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from 'express'
-import type { CarbonQuota, CarbonEmission, CarbonApproval } from '../../shared/types.js'
+import type { CarbonQuota, CarbonEmission, CarbonApproval, CarbonOffsetRecord, CarbonAssetLog } from '../../shared/types.js'
 import {
   mockCarbonQuota,
   generateCarbonEmissions,
@@ -7,96 +7,58 @@ import {
 
 const router = Router()
 
-const generateCarbonApprovals = (): CarbonApproval[] => {
+const STORAGE_DIR = process.env.NODE_ENV === 'test' ? '' : ''
+
+const readJsonFile = (key: string): any => {
+  return null
+}
+
+const approvalLevels = [
+  { level: 1, role: '能效主管', roleName: '能效主管' },
+  { level: 2, role: 'green_committee', roleName: '绿色认证委员会' },
+  { level: 3, role: 'management', roleName: '管理层' },
+]
+
+const generateConsistentApprovals = (): CarbonApproval[] => {
   const now = new Date()
   return [
     {
       id: 'approval-001',
       quotaId: 'quota-2026-q2',
-      exceededAmount: 120,
+      exceededAmount: 100,
       currentLevel: 1,
       status: 'pending',
-      approvals: [
-        {
-          level: 1,
-          role: 'energy_manager',
-          decision: undefined,
-          comment: undefined,
-          createdAt: new Date(now.getTime() - 3600000).toISOString(),
-          deadline: new Date(now.getTime() + 48 * 3600000).toISOString(),
-        },
-        {
-          level: 2,
-          role: 'management',
-          decision: undefined,
-          comment: undefined,
-          createdAt: new Date(now.getTime() - 3600000).toISOString(),
-          deadline: new Date(now.getTime() + 72 * 3600000).toISOString(),
-        },
-      ],
+      approvals: approvalLevels.map((level, idx) => ({
+        level: level.level,
+        role: level.role,
+        roleName: level.roleName,
+        userId: idx === 0 ? 'manager-001' : undefined,
+        decision: undefined,
+        comment: undefined,
+        createdAt: new Date(now.getTime() - 3600000).toISOString(),
+        deadline: new Date(now.getTime() + 48 * 3600000).toISOString(),
+      })),
       createdAt: new Date(now.getTime() - 3600000).toISOString(),
-    },
-    {
-      id: 'approval-002',
-      quotaId: 'quota-2026-q1',
-      exceededAmount: 85,
-      currentLevel: 2,
-      status: 'pending',
-      approvals: [
-        {
-          level: 1,
-          role: 'energy_manager',
-          userId: 'manager-001',
-          decision: 'approve',
-          comment: '情况属实，建议采购',
-          createdAt: new Date(now.getTime() - 86400000).toISOString(),
-          deadline: new Date(now.getTime() - 48 * 3600000).toISOString(),
-        },
-        {
-          level: 2,
-          role: 'management',
-          decision: undefined,
-          comment: undefined,
-          createdAt: new Date(now.getTime() - 82800000).toISOString(),
-          deadline: new Date(now.getTime() + 24 * 3600000).toISOString(),
-        },
-      ],
-      createdAt: new Date(now.getTime() - 86400000).toISOString(),
-    },
-    {
-      id: 'approval-003',
-      quotaId: 'quota-2025-q4',
-      exceededAmount: 200,
-      currentLevel: 3,
-      status: 'approved',
-      approvals: [
-        {
-          level: 1,
-          role: 'energy_manager',
-          userId: 'manager-001',
-          decision: 'approve',
-          comment: '冬季采暖负荷增加，属正常范围',
-          createdAt: new Date(now.getTime() - 86400000 * 60).toISOString(),
-          deadline: new Date(now.getTime() - 86400000 * 58).toISOString(),
-        },
-        {
-          level: 2,
-          role: 'management',
-          userId: 'admin-001',
-          decision: 'approve',
-          comment: '同意采购',
-          createdAt: new Date(now.getTime() - 86400000 * 59).toISOString(),
-          deadline: new Date(now.getTime() - 86400000 * 57).toISOString(),
-        },
-      ],
-      createdAt: new Date(now.getTime() - 86400000 * 60).toISOString(),
     },
   ]
 }
 
+let cachedApprovals: CarbonApproval[] | null = null
+let cachedQuota: CarbonQuota | null = null
+let cachedOffsets: CarbonOffsetRecord[] = []
+let cachedLogs: CarbonAssetLog[] = []
+
 router.get('/quota', async (req: Request, res: Response): Promise<void> => {
   try {
-    const data: CarbonQuota = mockCarbonQuota
+    const data: CarbonQuota = cachedQuota || {
+      id: 'quota-2026-q2',
+      year: 2026,
+      quarter: 2,
+      totalQuota: 2000,
+      usedQuota: 1580,
+      remainingQuota: 420,
+      status: 'normal',
+    }
     res.status(200).json({
       code: 200,
       message: '获取配额信息成功',
@@ -107,6 +69,25 @@ router.get('/quota', async (req: Request, res: Response): Promise<void> => {
     res.status(500).json({
       code: 500,
       message: '获取配额信息失败',
+      data: null,
+      timestamp: Date.now(),
+    })
+  }
+})
+
+router.put('/quota', async (req: Request, res: Response): Promise<void> => {
+  try {
+    cachedQuota = req.body
+    res.status(200).json({
+      code: 200,
+      message: '同步配额成功',
+      data: cachedQuota,
+      timestamp: Date.now(),
+    })
+  } catch (error) {
+    res.status(500).json({
+      code: 500,
+      message: '同步配额失败',
       data: null,
       timestamp: Date.now(),
     })
@@ -134,7 +115,7 @@ router.get('/emissions', async (req: Request, res: Response): Promise<void> => {
 
 router.get('/approvals', async (req: Request, res: Response): Promise<void> => {
   try {
-    const data: CarbonApproval[] = generateCarbonApprovals()
+    const data: CarbonApproval[] = cachedApprovals || generateConsistentApprovals()
     res.status(200).json({
       code: 200,
       message: '获取审批列表成功',
@@ -145,6 +126,25 @@ router.get('/approvals', async (req: Request, res: Response): Promise<void> => {
     res.status(500).json({
       code: 500,
       message: '获取审批列表失败',
+      data: null,
+      timestamp: Date.now(),
+    })
+  }
+})
+
+router.put('/approvals', async (req: Request, res: Response): Promise<void> => {
+  try {
+    cachedApprovals = req.body
+    res.status(200).json({
+      code: 200,
+      message: '同步审批数据成功',
+      data: cachedApprovals,
+      timestamp: Date.now(),
+    })
+  } catch (error) {
+    res.status(500).json({
+      code: 500,
+      message: '同步审批数据失败',
       data: null,
       timestamp: Date.now(),
     })
@@ -166,7 +166,7 @@ router.post('/approvals/:id', async (req: Request, res: Response): Promise<void>
       return
     }
 
-    const validDecisions: Array<'approve' | 'reject'> = ['approve', 'reject']
+    const validDecisions: Array<string> = ['approve', 'reject']
     if (!validDecisions.includes(decision)) {
       res.status(400).json({
         code: 400,
@@ -175,6 +175,26 @@ router.post('/approvals/:id', async (req: Request, res: Response): Promise<void>
         timestamp: Date.now(),
       })
       return
+    }
+
+    if (cachedApprovals) {
+      const approval = cachedApprovals.find((a) => a.id === id)
+      if (approval) {
+        const levelApproval = approval.approvals.find((a) => a.level === level)
+        if (levelApproval) {
+          levelApproval.decision = decision
+          levelApproval.comment = comment || ''
+          levelApproval.userId = userId
+          levelApproval.decisionAt = new Date().toISOString()
+          if (decision === 'approve' && approval.currentLevel < 3) {
+            approval.currentLevel++
+          } else if (decision === 'approve' && approval.currentLevel === 3) {
+            approval.status = 'approved'
+          } else if (decision === 'reject') {
+            approval.status = 'rejected'
+          }
+        }
+      }
     }
 
     res.status(200).json({
@@ -194,6 +214,80 @@ router.post('/approvals/:id', async (req: Request, res: Response): Promise<void>
     res.status(500).json({
       code: 500,
       message: '审批操作失败',
+      data: null,
+      timestamp: Date.now(),
+    })
+  }
+})
+
+router.get('/offsets', async (req: Request, res: Response): Promise<void> => {
+  try {
+    res.status(200).json({
+      code: 200,
+      message: '获取购碳抵消记录成功',
+      data: cachedOffsets,
+      timestamp: Date.now(),
+    })
+  } catch (error) {
+    res.status(500).json({
+      code: 500,
+      message: '获取购碳抵消记录失败',
+      data: null,
+      timestamp: Date.now(),
+    })
+  }
+})
+
+router.put('/offsets', async (req: Request, res: Response): Promise<void> => {
+  try {
+    cachedOffsets = req.body
+    res.status(200).json({
+      code: 200,
+      message: '同步抵消记录成功',
+      data: cachedOffsets,
+      timestamp: Date.now(),
+    })
+  } catch (error) {
+    res.status(500).json({
+      code: 500,
+      message: '同步抵消记录失败',
+      data: null,
+      timestamp: Date.now(),
+    })
+  }
+})
+
+router.get('/logs', async (req: Request, res: Response): Promise<void> => {
+  try {
+    res.status(200).json({
+      code: 200,
+      message: '获取碳资产流水成功',
+      data: cachedLogs,
+      timestamp: Date.now(),
+    })
+  } catch (error) {
+    res.status(500).json({
+      code: 500,
+      message: '获取碳资产流水失败',
+      data: null,
+      timestamp: Date.now(),
+    })
+  }
+})
+
+router.put('/logs', async (req: Request, res: Response): Promise<void> => {
+  try {
+    cachedLogs = req.body
+    res.status(200).json({
+      code: 200,
+      message: '同步流水记录成功',
+      data: cachedLogs,
+      timestamp: Date.now(),
+    })
+  } catch (error) {
+    res.status(500).json({
+      code: 500,
+      message: '同步流水记录失败',
       data: null,
       timestamp: Date.now(),
     })

@@ -77,6 +77,17 @@ const saveToStorage = (key: string, value: any) => {
   } catch {}
 };
 
+const API_BASE = '/api/carbon';
+const syncToApi = async (path: string, data: any) => {
+  try {
+    fetch(`${API_BASE}${path}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    }).catch(() => {});
+  } catch {}
+};
+
 interface DataState {
   dashboardData: DashboardData | null;
   solarForecast: SolarForecast | null;
@@ -134,6 +145,7 @@ interface DataState {
   createWorkOrder: (data: Omit<WorkOrder, 'id' | 'createdAt'>) => Promise<boolean>;
   updateWorkOrder: (orderId: string, updates: Partial<WorkOrder>) => Promise<boolean>;
   registerWorkOrderReduction: (orderId: string, energySavedMWh: number, carbonReducedT: number) => Promise<boolean>;
+  syncCarbonToApi: () => void;
   updateThreshold: (id: string, value: number) => Promise<boolean>;
   participateDemandEvent: (eventId: string, userId: string) => Promise<boolean>;
   approveCarbon: (approvalId: string, level: number, decision: 'approve' | 'reject', comment?: string) => Promise<boolean>;
@@ -427,7 +439,7 @@ export const useDataStore = create<DataState>((set, get) => ({
       if (!state.carbonQuota) return {};
       const q = state.carbonQuota;
       const rate = (q.usedQuota / q.totalQuota) * 100;
-      const status = rate > 100 ? 'exceeded' : rate >= 90 ? 'warning' : 'normal';
+      const status = q.status === 'auto_offset' ? 'auto_offset' : rate > 100 ? 'exceeded' : rate >= 90 ? 'warning' : 'normal';
       const remaining = q.totalQuota - q.usedQuota;
       const newQuota = { ...q, status, remainingQuota: remaining };
       saveToStorage(CARBONQUOTA_KEY, newQuota);
@@ -487,6 +499,7 @@ export const useDataStore = create<DataState>((set, get) => ({
       operatorId: 'system',
       operatorName: '系统触发',
     });
+    get().syncCarbonToApi();
     return approval;
   },
 
@@ -579,9 +592,17 @@ export const useDataStore = create<DataState>((set, get) => ({
         ...quota,
         totalQuota: quota.totalQuota + credits,
         remainingQuota: remainingAfter,
-        status: usageRateAfter > 100 ? 'exceeded' : usageRateAfter >= 90 ? 'warning' : 'normal',
-      } as CarbonQuota;
+        status: 'auto_offset' as const,
+      };
       const newOffsets = [...state.carbonOffsetRecords, record];
+
+      const newEmissions = state.carbonEmissions.map((e) => {
+        if (!e.offsetStatus || e.offsetStatus === 'none') {
+          return { ...e, offsetStatus: 'offset_completed' as const, offsetRecordId: record.id };
+        }
+        return e;
+      });
+      saveToStorage('park_carbon_emissions', newEmissions);
 
       saveToStorage(CARBONAPPROVALS_KEY, newApprovals);
       saveToStorage(CARBONQUOTA_KEY, newQuota);
@@ -591,6 +612,7 @@ export const useDataStore = create<DataState>((set, get) => ({
         carbonApprovals: newApprovals,
         carbonQuota: newQuota,
         carbonOffsetRecords: newOffsets,
+        carbonEmissions: newEmissions,
       };
     });
 
@@ -607,6 +629,7 @@ export const useDataStore = create<DataState>((set, get) => ({
         operatorName: sourceType === 'auto_timeout' ? '系统自动处理' : undefined,
       });
     }
+    get().syncCarbonToApi();
     return result;
   },
 
@@ -644,12 +667,21 @@ export const useDataStore = create<DataState>((set, get) => ({
         ...quota,
         totalQuota: quota.totalQuota + credits,
         remainingQuota: remainingAfter,
-        status: usageRateAfter > 100 ? 'exceeded' : usageRateAfter >= 90 ? 'warning' : 'normal',
-      } as CarbonQuota;
+        status: 'auto_offset' as const,
+      };
       const newOffsets = [...state.carbonOffsetRecords, record];
+
+      const newEmissions = state.carbonEmissions.map((e) => {
+        if (!e.offsetStatus || e.offsetStatus === 'none') {
+          return { ...e, offsetStatus: 'offset_completed' as const, offsetRecordId: record.id };
+        }
+        return e;
+      });
+      saveToStorage('park_carbon_emissions', newEmissions);
+
       saveToStorage(CARBONQUOTA_KEY, newQuota);
       saveToStorage(CARBONOFFSETS_KEY, newOffsets);
-      return { carbonQuota: newQuota, carbonOffsetRecords: newOffsets };
+      return { carbonQuota: newQuota, carbonOffsetRecords: newOffsets, carbonEmissions: newEmissions };
     });
     if (result) {
       get().addCarbonAssetLog({
@@ -662,6 +694,7 @@ export const useDataStore = create<DataState>((set, get) => ({
         refId: result.id,
       });
     }
+    get().syncCarbonToApi();
     return result;
   },
 
@@ -714,8 +747,8 @@ export const useDataStore = create<DataState>((set, get) => ({
           ...quota,
           usedQuota: newUsed,
           remainingQuota: remaining,
-          status: usageRate > 100 ? 'exceeded' : usageRate >= 90 ? 'warning' : 'normal',
-        } as CarbonQuota;
+          status: quota.status === 'auto_offset' ? 'auto_offset' : usageRate > 100 ? 'exceeded' : usageRate >= 90 ? 'warning' : 'normal',
+        };
         const year = now.getFullYear();
         const quarter = Math.floor(now.getMonth() / 3) + 1;
         const periodLabel = `${year}年Q${quarter}`;
@@ -747,6 +780,7 @@ export const useDataStore = create<DataState>((set, get) => ({
       created = true;
       return { workOrders: newOrders, carbonAssetLogs: newLogs, carbonQuota: newQuota };
     });
+    if (created) get().syncCarbonToApi();
     return created;
   },
 
@@ -1007,6 +1041,7 @@ export const useDataStore = create<DataState>((set, get) => ({
         });
       }
     }
+    get().syncCarbonToApi();
     return true;
   },
 
@@ -1047,6 +1082,14 @@ export const useDataStore = create<DataState>((set, get) => ({
       return { carbonApprovals: newApprovals };
     });
     setTimeout(() => get().checkCarbonApprovalsTimeout(), 500);
+  },
+
+  syncCarbonToApi: () => {
+    const { carbonApprovals, carbonQuota, carbonOffsetRecords, carbonAssetLogs } = get();
+    syncToApi('/approvals', carbonApprovals);
+    syncToApi('/quota', carbonQuota);
+    syncToApi('/offsets', carbonOffsetRecords);
+    syncToApi('/logs', carbonAssetLogs);
   },
 }));
 

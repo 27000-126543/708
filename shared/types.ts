@@ -169,6 +169,8 @@ export interface CarbonEmission {
   emissionAmount: number;
   buildingId?: string;
   verified: boolean;
+  offsetStatus?: 'none' | 'offset_pending' | 'offset_completed';
+  offsetRecordId?: string;
 }
 
 export interface CarbonQuota {
@@ -178,7 +180,7 @@ export interface CarbonQuota {
   totalQuota: number;
   usedQuota: number;
   remainingQuota: number;
-  status: 'normal' | 'warning' | 'exceeded';
+  status: 'normal' | 'warning' | 'exceeded' | 'auto_offset';
 }
 
 export interface CarbonApproval {
