@@ -324,15 +324,16 @@ export const useDataStore = create<DataState>((set, get) => ({
       ...quota,
       remainingQuota: quota.totalQuota - quota.usedQuota,
       status: (() => {
+        if (quota.status === 'auto_offset') return 'auto_offset';
         const rate = (quota.usedQuota / quota.totalQuota) * 100;
         if (rate > 100) return 'exceeded';
         if (rate >= 90) return 'warning';
         return 'normal';
       })(),
-    } as CarbonQuota;
+    };
     saveToStorage(CARBONQUOTA_KEY, quota);
 
-    const emissions = generateCarbonEmissions();
+    const emissions = loadFromStorage<CarbonEmission[]>('park_carbon_emissions', null) || generateCarbonEmissions();
 
     // 初始化碳资产流水：如果没有就生成初始记录（配额分配 + 历史排放）
     let logs = s0.carbonAssetLogs;
@@ -416,6 +417,7 @@ export const useDataStore = create<DataState>((set, get) => ({
       saveToStorage(CARBONAPPROVALS_KEY, approvals);
     }
 
+    saveToStorage('park_carbon_emissions', emissions);
     set({
       carbonQuota: quota,
       carbonEmissions: emissions,
